@@ -8,7 +8,7 @@ from homeassistant.helpers.device_registry import (
     CONNECTION_BLUETOOTH,
     DeviceInfo,
 )
-from homeassistant.helpers.typing import UNDEFINED
+from homeassistant.helpers.typing import Undefined
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DEVICE_TYPE_NAMES, DOMAIN, MANUFACTURER
@@ -50,7 +50,7 @@ def build_device_info(alarm_id: str, device: dict[str, Any]) -> DeviceInfo:
         model=DEVICE_TYPE_NAMES.get(device_type, device_type),
         serial_number=device.get("serialNumber"),
         sw_version=status.get("firmwareVersion"),
-        via_device_id=_get_cached_hub_device_id(alarm_id) or UNDEFINED,
+        via_device_id=_get_cached_hub_device_id(alarm_id) or Undefined,
     )
 
 
@@ -189,7 +189,7 @@ class YaleDeviceEntity(CoordinatorEntity[YaleDataUpdateCoordinator]):
             identifiers={(DOMAIN, self._device_id)},
             name="Yale Device",
             manufacturer=MANUFACTURER,
-            via_device_id=_get_cached_hub_device_id(self._alarm_id) or UNDEFINED,
+            via_device_id=_get_cached_hub_device_id(self._alarm_id) or Undefined,
         )
 
     @property
@@ -238,18 +238,16 @@ class YaleLockEntity(CoordinatorEntity[YaleDataUpdateCoordinator]):
     def device_info(self) -> DeviceInfo:
         """Return live device info from coordinator data."""
         details = self.lock_details
-        info = DeviceInfo(
+        mac: str | None = self.lock_data.get("macAddress")
+        return DeviceInfo(
             identifiers={(DOMAIN, self._lock_id)},
+            connections={(CONNECTION_BLUETOOTH, mac)} if mac else Undefined,
             name=self.lock_data.get("LockName", "Yale Lock"),
             manufacturer=MANUFACTURER,
             model="Smart Lock",
             serial_number=details.get("serialNumber"),
             sw_version=details.get("firmwareVersion"),
         )
-        mac: str | None = self.lock_data.get("macAddress")
-        if mac:
-            info["connections"] = {(CONNECTION_BLUETOOTH, mac)}
-        return info
 
     @property
     def available(self) -> bool:

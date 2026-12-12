@@ -4,6 +4,17 @@ All notable changes to Yale Smart Alarm CE are documented here.
 
 ---
 
+## 1.1.3 — Home Assistant 2027.12 Readiness (2026-12-12)
+
+First release of this fork, which carries on after the original repository's final release.
+
+### Fixes
+
+- **Keeps working after Home Assistant 2027.12** — Home Assistant 2026.12 deprecated the `UNDEFINED` alias and dict-style use of device info, and removes both in 2027.12. The integration now uses `Undefined`, registers the alarm hub with `async_get_or_create_from_info`, and builds lock device info without setting keys afterwards. This also clears the deprecation warning in the Home Assistant log.
+- **Requires Home Assistant 2026.12.0 or later.**
+
+---
+
 ## 1.1.2 — Sign-in Fix and Clearer Errors (2026-12-05)
 
 ### Improvements

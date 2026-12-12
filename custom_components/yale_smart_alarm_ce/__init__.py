@@ -145,8 +145,8 @@ def _register_alarm_hub_devices(
     for alarm_id, alarm in alarms.items():
         try:
             hub_info = build_alarm_hub_device_info(alarm_id, alarm.get("info") or {})
-            device_entry = device_registry.async_get_or_create(
-                config_entry_id=entry.entry_id, **hub_info,
+            device_entry = device_registry.async_get_or_create_from_info(
+                config_entry_id=entry.entry_id, device_info=hub_info,
             )
             set_cached_hub_device_id(alarm_id, device_entry.id)
         except HomeAssistantError:
