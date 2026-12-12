@@ -9,12 +9,14 @@ from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelEntity,
     AlarmControlPanelEntityFeature,
     AlarmControlPanelState,
+    CodeFormat,
 )
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import ARM_STATE_DISARM, ARM_STATE_FULL, ARM_STATE_PARTIAL
 from .entity import YaleAlarmEntity, setup_dynamic_platform
 from .error_handler import async_handle_errors
+from .panel_code import CONF_CODE_ARM_REQUIRED, CONF_CODE_HASH, check_code
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -78,7 +80,6 @@ class YaleAlarmControlPanel(YaleAlarmEntity, AlarmControlPanelEntity, RestoreEnt
         AlarmControlPanelEntityFeature.ARM_HOME
         | AlarmControlPanelEntityFeature.ARM_AWAY
     )
-    _attr_code_arm_required = False
 
     def __init__(
         self,
@@ -191,17 +192,54 @@ class YaleAlarmControlPanel(YaleAlarmEntity, AlarmControlPanelEntity, RestoreEnt
                 pass
         return {"exit_delay_end": None}
 
-    @async_handle_errors("disarm alarm")
+    @property
+    def _code_hash(self) -> str | None:
+        return self.coordinator.config_entry.options.get(CONF_CODE_HASH) or None
+
+    @property
+    def code_format(self) -> CodeFormat | None:
+        """Ask for a numeric PIN when one is set in the options."""
+        return CodeFormat.NUMBER if self._code_hash else None
+
+    @property
+    def code_arm_required(self) -> bool:
+        """Return if arming needs the PIN too (disarming always does)."""
+        return bool(self._code_hash) and self.coordinator.config_entry.options.get(
+            CONF_CODE_ARM_REQUIRED, True,
+        )
+
+    async def _async_check_code(self, code: str | None, *, arming: bool) -> None:
+        """Check the PIN, if one is set and this action needs it."""
+        stored = self._code_hash
+        if not stored or (arming and not self.code_arm_required):
+            return
+        await self.hass.async_add_executor_job(
+            check_code, self.coordinator.config_entry.entry_id, stored, code,
+        )
+
     async def async_alarm_disarm(self, code: str | None = None) -> None:
-        """Send disarm command."""
+        """Check the PIN, then send the disarm command."""
+        await self._async_check_code(code, arming=False)
+        await self._async_disarm()
+
+    async def async_alarm_arm_home(self, code: str | None = None) -> None:
+        """Check the PIN, then send the arm-home command."""
+        await self._async_check_code(code, arming=True)
+        await self._async_arm_home()
+
+    async def async_alarm_arm_away(self, code: str | None = None) -> None:
+        """Check the PIN, then send the arm-away command."""
+        await self._async_check_code(code, arming=True)
+        await self._async_arm_away()
+
+    @async_handle_errors("disarm alarm")
+    async def _async_disarm(self) -> None:
         await self.coordinator.async_disarm(self._alarm_id, [self._area_id])
 
     @async_handle_errors("arm home")
-    async def async_alarm_arm_home(self, code: str | None = None) -> None:
-        """Send arm-home command."""
+    async def _async_arm_home(self) -> None:
         await self.coordinator.async_arm_home(self._alarm_id, [self._area_id])
 
     @async_handle_errors("arm away")
-    async def async_alarm_arm_away(self, code: str | None = None) -> None:
-        """Send arm-away command."""
+    async def _async_arm_away(self) -> None:
         await self.coordinator.async_arm_away(self._alarm_id, [self._area_id])

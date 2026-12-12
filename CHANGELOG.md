@@ -4,6 +4,14 @@ All notable changes to Yale Smart Alarm CE are documented here.
 
 ---
 
+## 1.1.4 — Optional PIN for Arming and Disarming (2026-12-13)
+
+### New
+
+- **Home Assistant can ask for a PIN** — set a 4–8 digit PIN under the integration's **Configure** options. Disarming then always needs it, and arming does too unless you untick *Require the PIN to arm too*. Yale's cloud takes no code, so the check is in Home Assistant: the PIN is stored only as a salted hash, and five wrong entries in five minutes lock the panel for five minutes. Leave the field blank to keep the current PIN, or tick *Remove the PIN* to go back to no PIN.
+
+---
+
 ## 1.1.3 — Home Assistant 2027.12 Readiness (2026-12-12)
 
 First release of this fork, which carries on after the original repository's final release.

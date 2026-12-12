@@ -59,15 +59,24 @@
       "init": {
         "title": "Yale Smart Alarm CE Options",
         "data": {
-          "update_interval": "Update interval (seconds)"
+          "update_interval": "Update interval (seconds)",
+          "new_code": "New PIN (4–8 digits)",
+          "code_arm_required": "Require the PIN to arm too",
+          "remove_code": "Remove the PIN"
         },
         "data_description": {
-          "update_interval": "How often to poll the Yale API (10–300 seconds)"
-        }
+          "update_interval": "How often to poll the Yale API (10–300 seconds)",
+          "new_code": "Leave blank to keep the current PIN.",
+          "code_arm_required": "Disarming always needs the PIN once one is set.",
+          "remove_code": "Arm and disarm without a PIN again."
+        },
+        "description": "{code_status}. With a PIN set, Home Assistant asks for it before disarming, and before arming too if you tick the box. The PIN is checked by Home Assistant only; it is not your Yale app PIN."
       }
+    },
+    "error": {
+      "code_format": "The PIN must be 4 to 8 digits."
     }
   },
-
   "entity": {
     "alarm_control_panel": {
       "alarm": {
@@ -217,6 +226,15 @@
     },
     "unexpected_error": {
       "message": "Unexpected error during {operation}: {error}"
+    },
+    "code_required": {
+      "message": "Enter the alarm PIN."
+    },
+    "invalid_panel_code": {
+      "message": "Wrong PIN."
+    },
+    "code_locked_out": {
+      "message": "Too many wrong PINs. Try again in 5 minutes."
     }
   },
   "issues": {

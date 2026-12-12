@@ -23,6 +23,13 @@ from .const import (
     REGION_OPTIONS,
     YALE_API_KEYS,
 )
+from .panel_code import (
+    CONF_CODE_ARM_REQUIRED,
+    CONF_CODE_HASH,
+    CONF_NEW_CODE,
+    CONF_REMOVE_CODE,
+    hash_code,
+)
 from .error_handler import (
     YaleAccessBlockedError,
     YaleAuthenticationError,
@@ -316,24 +323,52 @@ class YaleOptionsFlow(config_entries.OptionsFlow):
         self, user_input: dict[str, Any] | None = None,
     ) -> ConfigFlowResult:
         """Handle the options form."""
+        options = self.config_entry.options
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            new_code = str(user_input.get(CONF_NEW_CODE) or "").strip()
+            if new_code and not (new_code.isdigit() and 4 <= len(new_code) <= 8):
+                errors[CONF_NEW_CODE] = "code_format"
+            else:
+                data: dict[str, Any] = {
+                    CONF_UPDATE_INTERVAL: user_input[CONF_UPDATE_INTERVAL],
+                    CONF_CODE_ARM_REQUIRED: user_input[CONF_CODE_ARM_REQUIRED],
+                }
+                if user_input.get(CONF_REMOVE_CODE):
+                    pass
+                elif new_code:
+                    data[CONF_CODE_HASH] = await self.hass.async_add_executor_job(
+                        hash_code, new_code,
+                    )
+                elif options.get(CONF_CODE_HASH):
+                    data[CONF_CODE_HASH] = options[CONF_CODE_HASH]
+                return self.async_create_entry(data=data)
 
-        current_interval = self.config_entry.options.get(
+        current_interval = options.get(
             CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL,
         )
+        schema: dict[Any, Any] = {
+            vol.Optional(
+                CONF_UPDATE_INTERVAL,
+                default=current_interval,
+            ): vol.All(
+                vol.Coerce(int),
+                vol.Range(min=MIN_UPDATE_INTERVAL, max=MAX_UPDATE_INTERVAL),
+            ),
+            vol.Optional(CONF_NEW_CODE): str,
+            vol.Optional(
+                CONF_CODE_ARM_REQUIRED,
+                default=options.get(CONF_CODE_ARM_REQUIRED, True),
+            ): bool,
+        }
+        if options.get(CONF_CODE_HASH):
+            schema[vol.Optional(CONF_REMOVE_CODE, default=False)] = bool
 
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema(
-                {
-                    vol.Optional(
-                        CONF_UPDATE_INTERVAL,
-                        default=current_interval,
-                    ): vol.All(
-                        vol.Coerce(int),
-                        vol.Range(min=MIN_UPDATE_INTERVAL, max=MAX_UPDATE_INTERVAL),
-                    ),
-                },
-            ),
+            data_schema=vol.Schema(schema),
+            errors=errors,
+            description_placeholders={
+                "code_status": "A PIN is set" if options.get(CONF_CODE_HASH) else "No PIN is set",
+            },
         )
