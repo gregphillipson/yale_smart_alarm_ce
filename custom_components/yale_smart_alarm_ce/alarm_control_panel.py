@@ -11,12 +11,13 @@ from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelState,
     CodeFormat,
 )
+from homeassistant.core import callback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import ARM_STATE_DISARM, ARM_STATE_FULL, ARM_STATE_PARTIAL
 from .entity import YaleAlarmEntity, setup_dynamic_platform
 from .error_handler import async_handle_errors
-from .panel_code import CONF_CODE_ARM_REQUIRED, CONF_CODE_HASH, check_code
+from .panel_code import CONF_CODE_ARM_REQUIRED, CONF_PIN_USERS, check_code
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -193,44 +194,88 @@ class YaleAlarmControlPanel(YaleAlarmEntity, AlarmControlPanelEntity, RestoreEnt
         return {"exit_delay_end": None}
 
     @property
-    def _code_hash(self) -> str | None:
-        return self.coordinator.config_entry.options.get(CONF_CODE_HASH) or None
+    def _pin_users(self) -> list[dict]:
+        return list(self.coordinator.config_entry.options.get(CONF_PIN_USERS) or [])
 
     @property
     def code_format(self) -> CodeFormat | None:
-        """Ask for a numeric PIN when one is set in the options."""
-        return CodeFormat.NUMBER if self._code_hash else None
+        """Ask for a numeric PIN when anyone has one set in the options."""
+        return CodeFormat.NUMBER if self._pin_users else None
 
     @property
     def code_arm_required(self) -> bool:
-        """Return if arming needs the PIN too (disarming always does)."""
-        return bool(self._code_hash) and self.coordinator.config_entry.options.get(
+        """Return if arming needs a PIN too (disarming always does)."""
+        return bool(self._pin_users) and self.coordinator.config_entry.options.get(
             CONF_CODE_ARM_REQUIRED, True,
         )
 
-    async def _async_check_code(self, code: str | None, *, arming: bool) -> None:
-        """Check the PIN, if one is set and this action needs it."""
-        stored = self._code_hash
-        if not stored or (arming and not self.code_arm_required):
-            return
-        await self.hass.async_add_executor_job(
-            check_code, self.coordinator.config_entry.entry_id, stored, code,
+    async def _async_check_code(self, code: str | None, *, arming: bool) -> str | None:
+        """Check the PIN if this action needs one; return whose it is."""
+        users = self._pin_users
+        if not users:
+            return None
+        if arming and not self.code_arm_required:
+            # Not required, but a PIN typed anyway still says who it was.
+            if not code:
+                return None
+        return await self.hass.async_add_executor_job(
+            check_code, self.coordinator.config_entry.entry_id, users, code,
         )
+
+    def _record_changed_by(self, who: str | None, action: str) -> None:
+        """Show who did it on the entity and in the logbook."""
+        self._attr_changed_by = who
+        self._expected_state = {
+            "disarmed": AlarmControlPanelState.DISARMED,
+            "armed home": AlarmControlPanelState.ARMED_HOME,
+            "armed away": AlarmControlPanelState.ARMED_AWAY,
+        }[action]
+        self.async_write_ha_state()
+        if who:
+            self.hass.async_create_task(
+                self.hass.services.async_call(
+                    "logbook", "log",
+                    {"name": getattr(self.hass.states.get(self.entity_id), "name", None) or "Alarm",
+                     "message": f"{action} by {who}",
+                     "entity_id": self.entity_id},
+                ),
+            )
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Clear 'changed by' when the state changes outside Home Assistant.
+
+        A keypad, fob or the Yale app changing the area would otherwise
+        leave the last Home Assistant user's name on it.
+        """
+        expected = getattr(self, "_expected_state", None)
+        state = self.alarm_state
+        if (
+            self._attr_changed_by
+            and state not in (None, AlarmControlPanelState.ARMING, expected)
+        ):
+            self._attr_changed_by = None
+        if state == expected:
+            self._expected_state = None
+        super()._handle_coordinator_update()
 
     async def async_alarm_disarm(self, code: str | None = None) -> None:
         """Check the PIN, then send the disarm command."""
-        await self._async_check_code(code, arming=False)
+        who = await self._async_check_code(code, arming=False)
         await self._async_disarm()
+        self._record_changed_by(who, "disarmed")
 
     async def async_alarm_arm_home(self, code: str | None = None) -> None:
         """Check the PIN, then send the arm-home command."""
-        await self._async_check_code(code, arming=True)
+        who = await self._async_check_code(code, arming=True)
         await self._async_arm_home()
+        self._record_changed_by(who, "armed home")
 
     async def async_alarm_arm_away(self, code: str | None = None) -> None:
         """Check the PIN, then send the arm-away command."""
-        await self._async_check_code(code, arming=True)
+        who = await self._async_check_code(code, arming=True)
         await self._async_arm_away()
+        self._record_changed_by(who, "armed away")
 
     @async_handle_errors("disarm alarm")
     async def _async_disarm(self) -> None:

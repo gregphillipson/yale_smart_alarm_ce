@@ -4,6 +4,14 @@ All notable changes to Yale Smart Alarm CE are documented here.
 
 ---
 
+## 1.2.0 — A PIN for Each Person (2026-12-13)
+
+### Changed
+
+- **Each person has their own PIN, and the panel records who it was** — replaces the single PIN from 1.1.4 (which nobody had set). Under **Configure**, add a person with a name and a 4–8 digit PIN, change someone's PIN or remove them. Two people can't share a PIN. Arming or disarming from Home Assistant sets the area's *Changed by* to that person and writes "armed away by …" to the logbook. If the area then changes from the keypad, a fob or the Yale app, *Changed by* is cleared rather than left showing the last Home Assistant user.
+
+---
+
 ## 1.1.4 — Optional PIN for Arming and Disarming (2026-12-13)
 
 ### New

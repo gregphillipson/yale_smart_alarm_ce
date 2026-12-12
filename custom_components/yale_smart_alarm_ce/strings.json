@@ -57,24 +57,55 @@
   "options": {
     "step": {
       "init": {
-        "title": "Yale Smart Alarm CE Options",
+        "title": "Yale Smart Alarm CE options",
+        "description": "People with a PIN: {users}. Once anyone has a PIN, the alarm panel asks for one and records whose it was. These PINs are checked by Home Assistant only; they are not your Yale app or keypad PINs.",
+        "menu_options": {
+          "settings": "Polling and PIN settings",
+          "add_user": "Add a person",
+          "change_pin": "Change someone's PIN",
+          "remove_user": "Remove a person"
+        }
+      },
+      "settings": {
+        "title": "Polling and PIN settings",
         "data": {
           "update_interval": "Update interval (seconds)",
-          "new_code": "New PIN (4–8 digits)",
-          "code_arm_required": "Require the PIN to arm too",
-          "remove_code": "Remove the PIN"
+          "code_arm_required": "Require a PIN to arm too"
         },
         "data_description": {
           "update_interval": "How often to poll the Yale API (10–300 seconds)",
-          "new_code": "Leave blank to keep the current PIN.",
-          "code_arm_required": "Disarming always needs the PIN once one is set.",
-          "remove_code": "Arm and disarm without a PIN again."
+          "code_arm_required": "Disarming always needs a PIN once anyone has one. Untick to arm with one tap; a PIN typed anyway still records who."
+        }
+      },
+      "add_user": {
+        "title": "Add a person",
+        "data": {
+          "name": "Name",
+          "pin": "PIN (4–8 digits)"
         },
-        "description": "{code_status}. With a PIN set, Home Assistant asks for it before disarming, and before arming too if you tick the box. The PIN is checked by Home Assistant only; it is not your Yale app PIN."
+        "data_description": {
+          "pin": "Each person needs a different PIN, so the panel can tell who it was."
+        }
+      },
+      "change_pin": {
+        "title": "Change someone's PIN",
+        "data": {
+          "name": "Person",
+          "pin": "New PIN (4–8 digits)"
+        }
+      },
+      "remove_user": {
+        "title": "Remove a person",
+        "data": {
+          "name": "Person"
+        }
       }
     },
     "error": {
-      "code_format": "The PIN must be 4 to 8 digits."
+      "code_format": "The PIN must be 4 to 8 digits.",
+      "pin_taken": "Someone else already has this PIN. Choose a different one.",
+      "name_required": "Enter a name.",
+      "name_taken": "There is already a person with this name."
     }
   },
   "entity": {

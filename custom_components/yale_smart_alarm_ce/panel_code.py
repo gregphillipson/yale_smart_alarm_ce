@@ -1,8 +1,9 @@
-"""Optional Home Assistant PIN for arming and disarming.
+"""Per-person Home Assistant PINs for arming and disarming.
 
-Yale's cloud API takes no code, so this check lives in Home Assistant only:
-the PIN is stored as a salted PBKDF2 hash in the config entry's options,
-never in plain text, and too many wrong entries lock the panel briefly.
+Yale's cloud API takes no code, so this check lives in Home Assistant only.
+Each person gets their own PIN, so the panel can record who armed or
+disarmed. PINs are stored as salted PBKDF2 hashes in the config entry's
+options, never in plain text, and too many wrong entries lock the panel.
 """
 from __future__ import annotations
 
@@ -10,15 +11,14 @@ import hashlib
 import hmac
 import secrets
 import time
+from typing import Any
 
 from homeassistant.exceptions import ServiceValidationError
 
 from .const import DOMAIN
 
-CONF_CODE_HASH = "panel_code_hash"
+CONF_PIN_USERS = "pin_users"  # list of {"name": str, "hash": "salt$hash"}
 CONF_CODE_ARM_REQUIRED = "code_arm_required"
-CONF_NEW_CODE = "new_code"
-CONF_REMOVE_CODE = "remove_code"
 
 _ITERATIONS = 200_000
 _MAX_FAILURES = 5
@@ -29,6 +29,11 @@ _LOCKOUT = 300  # seconds
 _failures: dict[str, list[float]] = {}
 
 
+def valid_pin(pin: str) -> bool:
+    """Return if a PIN is 4 to 8 digits."""
+    return pin.isdigit() and 4 <= len(pin) <= 8
+
+
 def hash_code(code: str) -> str:
     """Return a salted hash of a PIN, as 'salt$hash' in hex."""
     salt = secrets.token_bytes(16)
@@ -36,7 +41,8 @@ def hash_code(code: str) -> str:
     return f"{salt.hex()}${digest.hex()}"
 
 
-def _matches(code: str, stored: str) -> bool:
+def matches(code: str, stored: str) -> bool:
+    """Return if a PIN matches a stored hash."""
     try:
         salt_hex, digest_hex = stored.split("$", 1)
         salt = bytes.fromhex(salt_hex)
@@ -46,9 +52,15 @@ def _matches(code: str, stored: str) -> bool:
     return hmac.compare_digest(digest.hex(), digest_hex)
 
 
-def check_code(entry_id: str, stored: str, code: str | None) -> None:
-    """Raise if the PIN is missing, wrong, or the panel is locked out.
+def pin_in_use(users: list[dict[str, Any]], code: str, skip: str | None = None) -> bool:
+    """Return if another person already has this PIN (runs in an executor)."""
+    return any(u["name"] != skip and matches(code, u["hash"]) for u in users)
 
+
+def check_code(entry_id: str, users: list[dict[str, Any]], code: str | None) -> str:
+    """Return the name of the person whose PIN this is, or raise.
+
+    Raises if the PIN is missing or wrong, or the panel is locked out.
     Runs in an executor: the hash is deliberately slow.
     """
     now = time.monotonic()
@@ -62,9 +74,11 @@ def check_code(entry_id: str, stored: str, code: str | None) -> None:
         raise ServiceValidationError(
             translation_domain=DOMAIN, translation_key="code_required",
         )
-    if not _matches(code, stored):
-        recent.append(now)
-        raise ServiceValidationError(
-            translation_domain=DOMAIN, translation_key="invalid_panel_code",
-        )
-    _failures.pop(entry_id, None)
+    for user in users:
+        if matches(code, user["hash"]):
+            _failures.pop(entry_id, None)
+            return str(user["name"])
+    recent.append(now)
+    raise ServiceValidationError(
+        translation_domain=DOMAIN, translation_key="invalid_panel_code",
+    )

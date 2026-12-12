@@ -25,10 +25,10 @@ from .const import (
 )
 from .panel_code import (
     CONF_CODE_ARM_REQUIRED,
-    CONF_CODE_HASH,
-    CONF_NEW_CODE,
-    CONF_REMOVE_CODE,
+    CONF_PIN_USERS,
     hash_code,
+    pin_in_use,
+    valid_pin,
 )
 from .error_handler import (
     YaleAccessBlockedError,
@@ -317,58 +317,114 @@ class YaleConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class YaleOptionsFlow(config_entries.OptionsFlow):
-    """Handle options for Yale Smart Alarm CE."""
+    """Handle options for Yale Smart Alarm CE: polling and per-person PINs."""
+
+    def _users(self) -> list[dict[str, Any]]:
+        return [dict(u) for u in self.config_entry.options.get(CONF_PIN_USERS) or []]
+
+    def _save(self, **changes: Any) -> ConfigFlowResult:
+        return self.async_create_entry(data={**self.config_entry.options, **changes})
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None,
     ) -> ConfigFlowResult:
-        """Handle the options form."""
-        options = self.config_entry.options
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            new_code = str(user_input.get(CONF_NEW_CODE) or "").strip()
-            if new_code and not (new_code.isdigit() and 4 <= len(new_code) <= 8):
-                errors[CONF_NEW_CODE] = "code_format"
-            else:
-                data: dict[str, Any] = {
-                    CONF_UPDATE_INTERVAL: user_input[CONF_UPDATE_INTERVAL],
-                    CONF_CODE_ARM_REQUIRED: user_input[CONF_CODE_ARM_REQUIRED],
-                }
-                if user_input.get(CONF_REMOVE_CODE):
-                    pass
-                elif new_code:
-                    data[CONF_CODE_HASH] = await self.hass.async_add_executor_job(
-                        hash_code, new_code,
-                    )
-                elif options.get(CONF_CODE_HASH):
-                    data[CONF_CODE_HASH] = options[CONF_CODE_HASH]
-                return self.async_create_entry(data=data)
-
-        current_interval = options.get(
-            CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL,
+        """Show the options menu."""
+        menu = ["settings", "add_user"]
+        if self._users():
+            menu += ["change_pin", "remove_user"]
+        names = ", ".join(u["name"] for u in self._users()) or "nobody yet"
+        return self.async_show_menu(
+            step_id="init", menu_options=menu,
+            description_placeholders={"users": names},
         )
-        schema: dict[Any, Any] = {
-            vol.Optional(
-                CONF_UPDATE_INTERVAL,
-                default=current_interval,
-            ): vol.All(
-                vol.Coerce(int),
-                vol.Range(min=MIN_UPDATE_INTERVAL, max=MAX_UPDATE_INTERVAL),
-            ),
-            vol.Optional(CONF_NEW_CODE): str,
-            vol.Optional(
-                CONF_CODE_ARM_REQUIRED,
-                default=options.get(CONF_CODE_ARM_REQUIRED, True),
-            ): bool,
-        }
-        if options.get(CONF_CODE_HASH):
-            schema[vol.Optional(CONF_REMOVE_CODE, default=False)] = bool
 
+    async def async_step_settings(
+        self, user_input: dict[str, Any] | None = None,
+    ) -> ConfigFlowResult:
+        """Polling interval and whether arming needs a PIN."""
+        options = self.config_entry.options
+        if user_input is not None:
+            return self._save(**user_input)
         return self.async_show_form(
-            step_id="init",
-            data_schema=vol.Schema(schema),
+            step_id="settings",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(
+                        CONF_UPDATE_INTERVAL,
+                        default=options.get(CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL),
+                    ): vol.All(
+                        vol.Coerce(int),
+                        vol.Range(min=MIN_UPDATE_INTERVAL, max=MAX_UPDATE_INTERVAL),
+                    ),
+                    vol.Optional(
+                        CONF_CODE_ARM_REQUIRED,
+                        default=options.get(CONF_CODE_ARM_REQUIRED, True),
+                    ): bool,
+                },
+            ),
+        )
+
+    async def async_step_add_user(
+        self, user_input: dict[str, Any] | None = None,
+    ) -> ConfigFlowResult:
+        """Add a person with their own PIN."""
+        errors: dict[str, str] = {}
+        users = self._users()
+        if user_input is not None:
+            name = str(user_input["name"]).strip()
+            pin = str(user_input["pin"]).strip()
+            if not name:
+                errors["name"] = "name_required"
+            elif any(u["name"].casefold() == name.casefold() for u in users):
+                errors["name"] = "name_taken"
+            elif not valid_pin(pin):
+                errors["pin"] = "code_format"
+            elif await self.hass.async_add_executor_job(pin_in_use, users, pin):
+                errors["pin"] = "pin_taken"
+            else:
+                users.append({"name": name, "hash": await self.hass.async_add_executor_job(hash_code, pin)})
+                return self._save(**{CONF_PIN_USERS: users})
+        return self.async_show_form(
+            step_id="add_user",
+            data_schema=vol.Schema({vol.Required("name"): str, vol.Required("pin"): str}),
             errors=errors,
-            description_placeholders={
-                "code_status": "A PIN is set" if options.get(CONF_CODE_HASH) else "No PIN is set",
-            },
+        )
+
+    async def async_step_change_pin(
+        self, user_input: dict[str, Any] | None = None,
+    ) -> ConfigFlowResult:
+        """Give a person a new PIN."""
+        errors: dict[str, str] = {}
+        users = self._users()
+        if user_input is not None:
+            name = user_input["name"]
+            pin = str(user_input["pin"]).strip()
+            if not valid_pin(pin):
+                errors["pin"] = "code_format"
+            elif await self.hass.async_add_executor_job(pin_in_use, users, pin, name):
+                errors["pin"] = "pin_taken"
+            else:
+                new_hash = await self.hass.async_add_executor_job(hash_code, pin)
+                for u in users:
+                    if u["name"] == name:
+                        u["hash"] = new_hash
+                return self._save(**{CONF_PIN_USERS: users})
+        return self.async_show_form(
+            step_id="change_pin",
+            data_schema=vol.Schema(
+                {vol.Required("name"): vol.In([u["name"] for u in users]), vol.Required("pin"): str},
+            ),
+            errors=errors,
+        )
+
+    async def async_step_remove_user(
+        self, user_input: dict[str, Any] | None = None,
+    ) -> ConfigFlowResult:
+        """Remove a person and their PIN."""
+        users = self._users()
+        if user_input is not None:
+            return self._save(**{CONF_PIN_USERS: [u for u in users if u["name"] != user_input["name"]]})
+        return self.async_show_form(
+            step_id="remove_user",
+            data_schema=vol.Schema({vol.Required("name"): vol.In([u["name"] for u in users])}),
         )
