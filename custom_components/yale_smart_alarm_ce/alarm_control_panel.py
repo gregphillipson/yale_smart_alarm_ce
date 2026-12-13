@@ -263,6 +263,14 @@ class YaleAlarmControlPanel(YaleAlarmEntity, AlarmControlPanelEntity, RestoreEnt
             self.async_on_remove(
                 async_call_later(self.hass, delay, self._async_confirm_poll),
             )
+        # When arming, flip from "Arming" to armed the moment the exit
+        # delay ends rather than at the next status check.
+        exit_end_ms = self.coordinator.get_area_exit_delay_end_ms(self._area_id)
+        wait = exit_end_ms / 1000 - datetime.now(tz=UTC).timestamp()
+        if 0 < wait < 600:
+            self.async_on_remove(
+                async_call_later(self.hass, wait + 0.5, self._async_exit_delay_over),
+            )
         if who:
             self.hass.async_create_task(
                 self.hass.services.async_call(
@@ -272,6 +280,10 @@ class YaleAlarmControlPanel(YaleAlarmEntity, AlarmControlPanelEntity, RestoreEnt
                      "entity_id": self.entity_id},
                 ),
             )
+
+    @callback
+    def _async_exit_delay_over(self, _now: datetime) -> None:
+        self.async_write_ha_state()
 
     async def _async_confirm_poll(self, _now: datetime) -> None:
         if getattr(self, "_expected_state", None) is not None:

@@ -4,6 +4,11 @@ All notable changes to Yale Smart Alarm CE are documented here.
 
 ---
 
+## [1.2.2] - 2026-12-13
+
+### Fixed
+- After arming from Home Assistant, the area switches from "Arming" to armed as soon as Yale's exit delay ends, instead of at the next status check.
+
 ## [1.2.1] - 2026-12-13
 
 ### Fixed
