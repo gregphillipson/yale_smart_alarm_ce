@@ -4,6 +4,12 @@ All notable changes to Yale Smart Alarm CE are documented here.
 
 ---
 
+## [1.2.1] - 2026-12-13
+
+### Fixed
+- Alarm areas now show the new state as soon as Yale accepts an arm or disarm from Home Assistant, instead of waiting up to a minute for Yale's cloud to report it. Extra status checks at 5, 15, 45 and 95 seconds confirm it; if Yale never confirms within 90 seconds, the panel goes back to what Yale reports.
+- "Changed by" no longer clears itself one poll after Yale confirms the change. It now clears only when the area is changed outside Home Assistant (keypad, fob or Yale app).
+
 ## 1.2.0 — A PIN for Each Person (2026-12-13)
 
 ### Changed

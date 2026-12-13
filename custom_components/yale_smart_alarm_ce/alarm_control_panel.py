@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -12,6 +13,7 @@ from homeassistant.components.alarm_control_panel import (
     CodeFormat,
 )
 from homeassistant.core import callback
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import ARM_STATE_DISARM, ARM_STATE_FULL, ARM_STATE_PARTIAL
@@ -26,6 +28,11 @@ if TYPE_CHECKING:
     from .coordinator import YaleConfigEntry, YaleDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
+
+# How long to show a just-commanded state before Yale's cloud confirms it.
+_OPTIMISTIC_HOLD = 90  # seconds
+# Extra polls after a command, so Yale's real state lands within seconds.
+_CONFIRM_POLLS = (5, 15, 45, 95)
 
 # Limit parallel action calls to the Yale cloud API.
 PARALLEL_UPDATES = 1
@@ -156,7 +163,24 @@ class YaleAlarmControlPanel(YaleAlarmEntity, AlarmControlPanelEntity, RestoreEnt
             if exit_end_ms > now_ms:
                 return AlarmControlPanelState.ARMING
 
-        # Then check arm state
+        # Just changed from Home Assistant: show the new state straight away
+        # rather than waiting for Yale's cloud to catch up (it can lag by a
+        # poll or two). Only set after Yale accepted the command.
+        if self._optimistic_state() is not None:
+            return self._optimistic_state()
+
+        return self._api_arm_state()
+
+    def _optimistic_state(self) -> AlarmControlPanelState | None:
+        expected = getattr(self, "_expected_state", None)
+        if expected is None:
+            return None
+        if time.monotonic() - getattr(self, "_expected_since", 0) > _OPTIMISTIC_HOLD:
+            return None
+        return expected
+
+    def _api_arm_state(self) -> AlarmControlPanelState | None:
+        """Return the arm state as Yale's cloud last reported it."""
         for area in self.alarm_status.get("areaArmState") or []:
             if area.get("areaID") == self._area_id:
                 state = area.get("state")
@@ -225,12 +249,20 @@ class YaleAlarmControlPanel(YaleAlarmEntity, AlarmControlPanelEntity, RestoreEnt
     def _record_changed_by(self, who: str | None, action: str) -> None:
         """Show who did it on the entity and in the logbook."""
         self._attr_changed_by = who
+        self._expected_since = time.monotonic()
         self._expected_state = {
             "disarmed": AlarmControlPanelState.DISARMED,
             "armed home": AlarmControlPanelState.ARMED_HOME,
             "armed away": AlarmControlPanelState.ARMED_AWAY,
         }[action]
+        self._commanded_state = self._expected_state
         self.async_write_ha_state()
+        # Re-check Yale sooner than the normal poll so the real state
+        # confirms (or corrects) the optimistic one quickly.
+        for delay in _CONFIRM_POLLS:
+            self.async_on_remove(
+                async_call_later(self.hass, delay, self._async_confirm_poll),
+            )
         if who:
             self.hass.async_create_task(
                 self.hass.services.async_call(
@@ -241,6 +273,12 @@ class YaleAlarmControlPanel(YaleAlarmEntity, AlarmControlPanelEntity, RestoreEnt
                 ),
             )
 
+    async def _async_confirm_poll(self, _now: datetime) -> None:
+        if getattr(self, "_expected_state", None) is not None:
+            await self.coordinator.async_request_refresh()
+        else:
+            self.async_write_ha_state()
+
     @callback
     def _handle_coordinator_update(self) -> None:
         """Clear 'changed by' when the state changes outside Home Assistant.
@@ -248,15 +286,19 @@ class YaleAlarmControlPanel(YaleAlarmEntity, AlarmControlPanelEntity, RestoreEnt
         A keypad, fob or the Yale app changing the area would otherwise
         leave the last Home Assistant user's name on it.
         """
-        expected = getattr(self, "_expected_state", None)
-        state = self.alarm_state
+        state = self._api_arm_state()
+        if state == getattr(self, "_expected_state", None) or self._optimistic_state() is None:
+            # Yale has caught up, or the hold ran out: trust Yale again.
+            self._expected_state = None
+        commanded = getattr(self, "_commanded_state", None)
         if (
             self._attr_changed_by
-            and state not in (None, AlarmControlPanelState.ARMING, expected)
+            and self._optimistic_state() is None
+            and state not in (None, AlarmControlPanelState.ARMING, commanded)
         ):
+            # Changed since by the keypad, a fob or the Yale app.
             self._attr_changed_by = None
-        if state == expected:
-            self._expected_state = None
+            self._commanded_state = None
         super()._handle_coordinator_update()
 
     async def async_alarm_disarm(self, code: str | None = None) -> None:
