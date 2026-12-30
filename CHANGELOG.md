@@ -4,6 +4,11 @@ All notable changes to Yale Smart Alarm CE are documented here.
 
 ---
 
+## [1.2.3] - 2026-12-30
+
+### Changed
+- Arming or disarming in the Yale app, on the keypad or with a fob now sets the area's *Changed by* to "Yale" and writes "armed away from Yale (app or keypad)" (or armed home / disarmed) to the logbook, so every change shows up there, not just those made in Home Assistant. A state Yale reports within 3 minutes of Home Assistant asking for it still counts as Home Assistant's.
+
 ## [1.2.2] - 2026-12-13
 
 ### Fixed

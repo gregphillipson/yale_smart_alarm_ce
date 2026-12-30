@@ -33,6 +33,16 @@ _LOGGER = logging.getLogger(__name__)
 _OPTIMISTIC_HOLD = 90  # seconds
 # Extra polls after a command, so Yale's real state lands within seconds.
 _CONFIRM_POLLS = (5, 15, 45, 95)
+# A state Yale reports within this long of Home Assistant commanding it is
+# taken to be that command, not a change made in the Yale app or on the keypad.
+_COMMAND_WINDOW = 180  # seconds
+# "Changed by" and the logbook name for changes made outside Home Assistant.
+_YALE = "Yale"
+_ACTION_NAMES: dict[AlarmControlPanelState, str] = {
+    AlarmControlPanelState.DISARMED: "disarmed",
+    AlarmControlPanelState.ARMED_HOME: "armed home",
+    AlarmControlPanelState.ARMED_AWAY: "armed away",
+}
 
 # Limit parallel action calls to the Yale cloud API.
 PARALLEL_UPDATES = 1
@@ -256,6 +266,10 @@ class YaleAlarmControlPanel(YaleAlarmEntity, AlarmControlPanelEntity, RestoreEnt
             "armed away": AlarmControlPanelState.ARMED_AWAY,
         }[action]
         self._commanded_state = self._expected_state
+        self._recent_commands = [
+            (t, st) for t, st in getattr(self, "_recent_commands", [])
+            if time.monotonic() - t < _COMMAND_WINDOW
+        ] + [(time.monotonic(), self._expected_state)]
         self.async_write_ha_state()
         # Re-check Yale sooner than the normal poll so the real state
         # confirms (or corrects) the optimistic one quickly.
@@ -272,14 +286,24 @@ class YaleAlarmControlPanel(YaleAlarmEntity, AlarmControlPanelEntity, RestoreEnt
                 async_call_later(self.hass, wait + 0.5, self._async_exit_delay_over),
             )
         if who:
-            self.hass.async_create_task(
-                self.hass.services.async_call(
-                    "logbook", "log",
-                    {"name": getattr(self.hass.states.get(self.entity_id), "name", None) or "Alarm",
-                     "message": f"{action} by {who}",
-                     "entity_id": self.entity_id},
-                ),
-            )
+            self._log(f"{action} by {who}")
+
+    def _log(self, message: str) -> None:
+        """Write a line to the Home Assistant logbook for this area."""
+        self.hass.async_create_task(
+            self.hass.services.async_call(
+                "logbook", "log",
+                {"name": getattr(self.hass.states.get(self.entity_id), "name", None) or "Alarm",
+                 "message": message,
+                 "entity_id": self.entity_id},
+            ),
+        )
+
+    def _is_recent_command(self, state: AlarmControlPanelState) -> bool:
+        return any(
+            st == state and time.monotonic() - t < _COMMAND_WINDOW
+            for t, st in getattr(self, "_recent_commands", [])
+        )
 
     @callback
     def _async_exit_delay_over(self, _now: datetime) -> None:
@@ -299,12 +323,31 @@ class YaleAlarmControlPanel(YaleAlarmEntity, AlarmControlPanelEntity, RestoreEnt
         leave the last Home Assistant user's name on it.
         """
         state = self._api_arm_state()
+        previous = getattr(self, "_last_api_state", None)
+        if state is not None:
+            self._last_api_state = state
+        if (
+            previous is not None
+            and state is not None
+            and state != previous
+            and state in _ACTION_NAMES
+            and not self._is_recent_command(state)
+        ):
+            # Yale reports a new state that Home Assistant did not ask for:
+            # it was changed in the Yale app, on the keypad or with a fob.
+            self._attr_changed_by = _YALE
+            self._commanded_state = None
+            self._expected_state = None
+            self._log(f"{_ACTION_NAMES[state]} from {_YALE} (app or keypad)")
+            super()._handle_coordinator_update()
+            return
         if state == getattr(self, "_expected_state", None) or self._optimistic_state() is None:
             # Yale has caught up, or the hold ran out: trust Yale again.
             self._expected_state = None
         commanded = getattr(self, "_commanded_state", None)
         if (
             self._attr_changed_by
+            and self._attr_changed_by != _YALE
             and self._optimistic_state() is None
             and state not in (None, AlarmControlPanelState.ARMING, commanded)
         ):
